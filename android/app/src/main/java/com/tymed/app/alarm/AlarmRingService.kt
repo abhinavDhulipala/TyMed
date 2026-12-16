@@ -140,7 +140,7 @@ class AlarmRingService : Service() {
     }
 
     private fun startVibration() {
-        val pattern = longArrayOf(0, 800, 400, 800, 400)
+        val pattern = ALARM_VIBRATION_PATTERN
         vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
         } else {
