@@ -1,7 +1,6 @@
 package com.tymed.app.alarm
 
 import android.content.Context
-import android.content.Intent
 import com.tymed.app.data.AlarmScheduler
 import com.tymed.app.data.DoseReminderParams
 import com.tymed.app.data.ReminderMute
@@ -64,12 +63,7 @@ class AndroidAlarmScheduler(private val context: Context) : AlarmScheduler {
     }
 
     override fun stopRinging(requestCode: Int) {
-        context.startService(
-            Intent(context, AlarmRingService::class.java).apply {
-                action = AlarmRingService.ACTION_STOP
-                putExtra(AlarmReceiver.EXTRA_REQUEST_CODE, requestCode)
-            },
-        )
+        stopRingingAlarm(context, requestCode)
     }
 
     /** Stops today's already-armed alarm from ringing without breaking the recurring chain: the

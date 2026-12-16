@@ -11,6 +11,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.tymed.app.alarm.RingingAlarmInfo
 import com.tymed.app.alarm.RingingAlarmTracker
 import com.tymed.app.alarm.ringingAlarmIntent
+import com.tymed.app.alarm.stillRingingAlarms
 import com.tymed.app.ui.TymedApp
 import com.tymed.app.ui.theme.TymedTheme
 import kotlinx.coroutines.launch
@@ -37,8 +38,10 @@ class MainActivity : ComponentActivity() {
         // first is resolved — this only needs to kick off the first one.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                RingingAlarmTracker.current.collect { infos ->
-                    infos.firstOrNull()?.let { showAlarmActivity(it) }
+                RingingAlarmTracker.current.collect {
+                    // Only what's genuinely still ringing — never an alarm that has already been
+                    // dealt with but is somehow still listed.
+                    stillRingingAlarms(this@MainActivity).firstOrNull()?.let { showAlarmActivity(it) }
                 }
             }
         }

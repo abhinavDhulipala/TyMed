@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
+import com.tymed.app.TymedApplication
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,6 +18,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 /**
  * Drives the *real* [AlarmActivity] (not a hand-mirrored copy of its request-code math) to
@@ -28,6 +30,7 @@ import org.robolectric.Shadows.shadowOf
  * offsets fails here even if AndroidAlarmSchedulerSnoozeTest's helpers still "pass".
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = TymedApplication::class) // AlarmActivity uses the app's container, as it does for real
 class AlarmActivitySnoozeTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager

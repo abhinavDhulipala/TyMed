@@ -13,18 +13,20 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.lifecycleScope
 import com.tymed.app.MainActivity
 import com.tymed.app.TymedApplication
 import com.tymed.app.data.entity.DoseStatus
 import com.tymed.app.observability.captureException
+import com.tymed.app.util.formatTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -92,7 +94,9 @@ class AlarmActivity : ComponentActivity() {
         loadFromIntent(intent)
     }
 
-    private fun loadFromIntent(intent: Intent) {
+    /** [chained] is true when this screen moves straight on to another ringing alarm after the
+     * user resolved the one it was showing — see [proceedAfterResolving]. */
+    private fun loadFromIntent(intent: Intent, chained: Boolean = false) {
         requestCode = intent.getIntExtra(AlarmReceiver.EXTRA_REQUEST_CODE, -1)
         scheduleId = intent.getIntExtra(AlarmReceiver.EXTRA_SCHEDULE_ID, -1)
         medicationId = intent.getIntExtra(AlarmReceiver.EXTRA_MEDICATION_ID, -1)
@@ -107,7 +111,7 @@ class AlarmActivity : ComponentActivity() {
         snoozeOptions = (listOf(configuredMinutes) + DEFAULT_SNOOZE_OPTIONS_MINUTES).distinct().sorted()
         selectedSnoozeMinutes = configuredMinutes
 
-        setContentView(buildLayout(medicationName, dosage))
+        setContentView(buildLayout(medicationName, dosage, chained))
     }
 
     override fun onDestroy() {
@@ -139,13 +143,15 @@ class AlarmActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    private fun buildLayout(medicationName: String, dosage: String?): LinearLayout {
+    private fun buildLayout(medicationName: String, dosage: String?, chained: Boolean): LinearLayout {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setBackgroundColor(Color.parseColor(BACKGROUND_GREEN))
             setPadding(64, 64, 64, 64)
         }
+
+        if (chained) root.addView(anotherDoseBanner())
 
         root.addView(
             MascotView(this).apply {
@@ -177,6 +183,17 @@ class AlarmActivity : ComponentActivity() {
                 },
             )
         }
+
+        root.addView(
+            TextView(this).apply {
+                setTextColor(Color.WHITE)
+                alpha = 0.85f
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setPadding(0, 16, 0, 0)
+                visibility = View.GONE
+            }.also(::showDoseTime),
+        )
 
         remainingLabel = TextView(this).apply {
             text = formatRemaining(COUNTDOWN_MILLIS)
@@ -221,6 +238,56 @@ class AlarmActivity : ComponentActivity() {
     }
 
     private fun snoozeButtonLabel() = "Snooze ${selectedSnoozeMinutes}m"
+
+    /** Shown when this screen moves straight on to a second ringing alarm, so it can't be mistaken
+     * for the one just resolved coming back. */
+    private fun anotherDoseBanner(): TextView {
+        val density = resources.displayMetrics.density
+        return TextView(this).apply {
+            text = ANOTHER_DOSE_LABEL
+            typeface = Typeface.DEFAULT_BOLD
+            textSize = 14f
+            setTextColor(Color.parseColor(BACKGROUND_GREEN))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 16f * density
+                setColor(Color.parseColor("#FFF9EF"))
+            }
+            val hPad = (16 * density).toInt()
+            val vPad = (8 * density).toInt()
+            setPadding(hPad, vPad, hPad, vPad)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                gravity = Gravity.CENTER
+                bottomMargin = (24 * density).toInt()
+            }
+        }
+    }
+
+    /** Which of the medication's doses this is ("9:10 PM dose"): with more than one a day, the
+     * name alone doesn't say whether it's the morning's or the evening's. Looked up from the
+     * schedule rather than carried on the alarm, so snooze follow-ups and alarms armed by older
+     * versions get it too. Best-effort — [label] just stays hidden if it can't be loaded. */
+    private fun showDoseTime(label: TextView) {
+        val scheduleId = scheduleId.toLong()
+        val profileId = profileId.toLong()
+        if (scheduleId < 0) return
+        val container = (application as TymedApplication).container
+        lifecycleScope.launch {
+            try {
+                val schedule = container.scheduleRepository.getScheduleWithMedication(scheduleId) ?: return@launch
+                val use24Hour = container.settingsRepository.getUse24HourFormat(profileId)
+                label.text = "${formatTime(schedule.schedule.timeOfDay, use24Hour)} dose"
+                label.visibility = View.VISIBLE
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                captureException(error)
+            }
+        }
+    }
 
     /** A row of tappable duration chips so the snooze length can be chosen per-alert, right on
      * the alert screen, instead of only ever using the fixed value from Settings. */
@@ -337,25 +404,12 @@ class AlarmActivity : ComponentActivity() {
         proceedAfterResolving()
     }
 
-    /** Clears the in-memory "this alarm is firing" entry and its own notification up front, and
-     * synchronously — not just whatever [AlarmRingService] gets around to doing asynchronously —
-     * so both stay in sync with Taken/Snooze regardless of which path posted the notification
-     * (the normal ringing-service path removes it too via stopForeground, but the no-service
-     * fallback path, used when the OS refuses to start that foreground service, never otherwise
-     * gets cancelled). Scoped to this screen's own [requestCode] only — a different alarm (e.g.
-     * another profile's dose) may still be legitimately ringing and must be left alone. */
+    /** Stops this screen's own alarm — sound, notification and tracker entry, synchronously —
+     * through the same [stopRingingAlarm] every other resolve path uses. Scoped to [requestCode]
+     * only: a different alarm (e.g. another profile's dose) may still be legitimately ringing and
+     * must be left alone. */
     private fun dismissRingingState() {
-        RingingAlarmTracker.clear(requestCode)
-        NotificationManagerCompat.from(this).cancel(requestCode)
-        stopRingingService()
-    }
-
-    private fun stopRingingService() {
-        val stopIntent = Intent(this, AlarmRingService::class.java).apply {
-            action = AlarmRingService.ACTION_STOP
-            putExtra(AlarmReceiver.EXTRA_REQUEST_CODE, requestCode)
-        }
-        startService(stopIntent)
+        stopRingingAlarm(this, requestCode)
     }
 
     /** After resolving the alarm on screen: if another alarm is still ringing (e.g. a different
@@ -365,13 +419,17 @@ class AlarmActivity : ComponentActivity() {
      *
      * The next alarm is shown in place, not via startActivity(): this activity is singleTop, so
      * that intent would be delivered straight back to this same instance through [onNewIntent]
-     * — and then the finish() meant for the resolved alarm would close the next one too. */
+     * — and then the finish() meant for the resolved alarm would close the next one too.
+     *
+     * Only an alarm that's genuinely still ringing counts ([stillRingingAlarms]): moving on to one
+     * that was already dealt with is how one snooze turned into two, and how "Taken" landed on a
+     * dose that wasn't due yet. */
     private fun proceedAfterResolving() {
-        val next = RingingAlarmTracker.current.value.firstOrNull { it.requestCode != requestCode }
+        val next = stillRingingAlarms(this).firstOrNull { it.requestCode != requestCode }
         if (next != null) {
             val nextIntent = ringingAlarmIntent(this, next)
             setIntent(nextIntent)
-            loadFromIntent(nextIntent)
+            loadFromIntent(nextIntent, chained = true)
             return
         }
         openApp()
@@ -452,5 +510,6 @@ class AlarmActivity : ComponentActivity() {
         // Keep in sync with @color/alarm_background (the alarm theme's status/navigation bars).
         private const val BACKGROUND_GREEN = "#1F3325"
         private val DEFAULT_SNOOZE_OPTIONS_MINUTES = listOf(5, 10, 15, 30)
+        const val ANOTHER_DOSE_LABEL = "Another dose is also due"
     }
 }
