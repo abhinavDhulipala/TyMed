@@ -35,7 +35,8 @@ interface AlarmScheduler {
      * the UI while it was sounding), identified by its request code — cancelling the pending
      * entry alone has no effect on one in progress. Scoped to a single request code so resolving
      * one ringing dose never silences a different one still ringing (a different profile's, or
-     * the same schedule's own snooze follow-up). */
+     * the same schedule's own snooze follow-up). Also forgets it was ringing at all, so the alert
+     * screen can never bring it back as a dose that's due. */
     fun stopRinging(requestCode: Int)
 
     /** Stops today's already-armed alarm from ringing without breaking the recurring chain: the

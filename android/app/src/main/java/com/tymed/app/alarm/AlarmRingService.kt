@@ -31,9 +31,15 @@ class AlarmRingService : Service() {
         const val ACTION_RING = "com.tymed.app.alarm.ACTION_RING"
         const val ACTION_STOP = "com.tymed.app.alarm.ACTION_STOP"
         private const val TAG = "AlarmRingService"
-    }
 
-    private val ringingRequestCodes = mutableSetOf<Int>()
+        /** Request codes this service is sounding right now. Kept process-wide rather than on the
+         * instance so [isStillRinging] can ask without binding to the service — there's only ever
+         * one instance, every access is on the main thread, and it empties when the service is
+         * destroyed. */
+        private val ringingRequestCodes = mutableSetOf<Int>()
+
+        fun isRinging(requestCode: Int): Boolean = requestCode in ringingRequestCodes
+    }
     private val mediaPlayers = mutableMapOf<Int, MediaPlayer>()
     private var vibrator: Vibrator? = null
 
@@ -165,6 +171,10 @@ class AlarmRingService : Service() {
      * vibration once nothing is left ringing through it. */
     private fun stopOne(requestCode: Int) {
         ringingRequestCodes -= requestCode
+        // Whoever asked for the stop should already have done this (see stopRingingAlarm), but an
+        // alarm that has stopped sounding must never stay "ringing" in the tracker — a leftover
+        // entry gets shown again later as a dose that's due.
+        RingingAlarmTracker.clear(requestCode)
         stopAudio(requestCode)
         NotificationManagerCompat.from(this).cancel(requestCode)
         if (ringingRequestCodes.isEmpty()) {
@@ -176,6 +186,8 @@ class AlarmRingService : Service() {
 
     override fun onDestroy() {
         mediaPlayers.keys.toList().forEach(::stopAudio)
+        // Anything still sounding goes quiet with the service, so it's no longer ringing anywhere.
+        ringingRequestCodes.forEach(RingingAlarmTracker::clear)
         ringingRequestCodes.clear()
         vibrator?.cancel()
         super.onDestroy()

@@ -22,11 +22,13 @@ object TimeFormatPreference {
     var use24Hour: Boolean = false
 }
 
-fun formatTime(hhmm: String): String {
+/** [use24Hour] defaults to the active profile's setting; pass it explicitly to format for a
+ * different profile (e.g. the alarm screen, which can be showing any profile's dose). */
+fun formatTime(hhmm: String, use24Hour: Boolean = TimeFormatPreference.use24Hour): String {
     val parts = hhmm.split(":")
     val h = parts[0].toInt()
     val m = parts[1].toInt()
-    if (TimeFormatPreference.use24Hour) {
+    if (use24Hour) {
         return "%02d:%02d".format(h, m)
     }
     val period = if (h >= 12) "PM" else "AM"
